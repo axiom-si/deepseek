@@ -34,7 +34,7 @@
 (defn deepseek_format_tool_call (name Str) (arguments Str) -> Str
   (append (append (append (append (deepseek_tool_call_marker) "{\"name\":") (json_string name))
                   ",\"arguments\":")
-          (append (json_string arguments) "</tool_call>")))
+          (append (append (json_string arguments) "}") "</tool_call>")))
 
 (defn deepseek_json_member_str (nodes (Vec (Tuple Str Str Str Int))) (parent Int) (key Str) -> Str
   (let ((idx (match (json_get nodes parent key) ((Some i) i) (None -1))))
@@ -123,7 +123,7 @@
                                              (recur (+ i 1) (+ (* acc 10.0) (toF64 (- (ord (at cs i)) 48))))
                                              (let () (set! (at pos) i) acc)))))
                             value))
-                        (panic "deepseek_tool_calc: unexpected character in expression")))))))
+                        (panic "deepseek_tool_calc: unexpected character in expression"))))))))
 
 (defn deepseek_tool_calc (expr Str) -> Str
   (let ((cs (chars expr)) (pos (Ref Int) (ref 0)))
@@ -173,12 +173,23 @@
 (defn deepseek_agent_run (model (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
                           (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
                           (prompt Str) (handler (-> Str Str Str)) (max_steps Int) (max_new_tokens Int) -> Str
+  (when (<= max_steps 0) (panic "deepseek_agent_run: max_steps must be positive"))
   (let ((eos (nlp_eos_id tok)))
-    (deepseek_agent_loop prompt handler
-      (fn (ctx)
-        (let ((ids (nlp_encode tok ctx)))
-          (let ((out (deepseek_generate model ids max_new_tokens eos)))
-            (if (<= (len out) (len ids))
-                ""
-                (nlp_decode tok (slice out (len ids) (len out)))))))
-      max_steps)))
+    (loop ((step 0) (context prompt) (last ""))
+      (if (>= step max_steps)
+          last
+          (let ((ids (nlp_encode tok context)))
+            (let ((out (deepseek_generate model ids max_new_tokens eos)))
+              (let ((response (if (<= (len out) (len ids))
+                                  ""
+                                  (nlp_decode tok (slice out (len ids) (len out))))))
+                (let ((call (deepseek_parse_tool_call response)))
+                  (match call
+                    ((Some tc)
+                     (let ((tool_name (at tc 0)) (tool_args (at tc 1)))
+                       (let ((result (handler tool_name tool_args)))
+                         (let ((next_ctx (append context (append response
+                                                      (append "\n" (append (deepseek_tool_result_marker)
+                                                                           (append result (append "</tool_result>\n" "Tool result: "))))))))
+                           (recur (+ step 1) next_ctx response)))))
+                    (None response))))))))))
