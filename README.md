@@ -38,6 +38,7 @@ Outputs `deepseek/src/bin/Axiom.Deepseek.{ll,obj,lib,h}`.
 - Forward/loss: `deepseek_forward_logits`, `deepseek_forward_cache`, `deepseek_loss`, `deepseek_predict_ids`.
 - KV cache/generation: `deepseek_kv_cache_new`, `deepseek_forward_with_cache`, `deepseek_generate`.
 - From-scratch training: `deepseek_train_step(model, input_ids, target_ids, lr)` and `deepseek_fit(model, input_ids, target_ids, epochs, lr)`.
+- Text helpers: `deepseek_complete_text(model, tokenizer, prompt, max_new_tokens)` decodes only the generated suffix; `deepseek_fit_text(model, tokenizer, text, seq_len, epochs, lr)` encodes text with `Axiom.BCL.Nlp`, splits non-overlapping next-token windows and trains the model from scratch.
 - Function calling / agent:
   - `deepseek_format_tool_call(name, arguments)` produces
     `<tool_call>{"name":"...","arguments":"..."}</tool_call>`.

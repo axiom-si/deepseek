@@ -151,7 +151,7 @@
                           (dA (* (- (at dgates k) sumwg) (* s (- 1.0 s)))))
                       (for (d (range 0 dim))
                         (set! (at gf_r (+ (* d experts) e)) (+ (at gf_r (+ (* d experts) e)) (* (at n2f (+ (* t dim) d)) dA)))
-                        (set! (at dN2 (+ (* t dim) d)) (+ (at dN2 (+ (* t dim) d)) (* dA (at rf (+ (* d experts) e))))))
+                        (set! (at dN2 (+ (* t dim) d)) (+ (at dN2 (+ (* t dim) d)) (* dA (at rf (+ (* t experts) e))))))
                       (deepseek_expert_backward n2f (* t dim) dOutf (* t dim) (at gf (+ (* t topk) k))
                                                 (at ps (+ base 10 (* 3 e))) (at ps (+ base 11 (* 3 e))) (at ps (+ base 12 (* 3 e)))
                                                 (at grads (+ base 10 (* 3 e))) (at grads (+ base 11 (* 3 e))) (at grads (+ base 12 (* 3 e)))
