@@ -1,0 +1,28 @@
+{
+  "$schema": "https://axiom-lang.local/schema/axproj-1.0.json",
+  "name": "Axiom.Deepseek",
+  "version": "1.0.0",
+  "description": "AXIOM implementation of a compact DeepSeek-style decoder-only LLM: RMSNorm, causal multi-head attention, SwiGLU shared+routed MoE, tied embeddings, sinusoidal positions, KV cache, from-scratch BPTT training, text generation, function-calling tool protocol and agent loop.",
+  "author": "AXIOM",
+  "outputType": "staticLibrary",
+  "outputName": "Axiom.Deepseek",
+  "outputDirectory": "bin",
+  "targetTriple": "x86_64-pc-windows-msvc",
+  "sources": { "include": [ "*.axm" ], "exclude": [ "bin/**", "obj/**" ] },
+  "exports": [
+    "deepseek_model_init", "deepseek_vocab_size", "deepseek_d_model", "deepseek_layers",
+    "deepseek_heads", "deepseek_experts", "deepseek_top_k", "deepseek_d_ff", "deepseek_max_seq",
+    "deepseek_param", "deepseek_sigmoid", "deepseek_silu", "deepseek_swiglu_token",
+    "deepseek_forward_logits", "deepseek_forward_cache", "deepseek_loss", "deepseek_predict_ids",
+    "deepseek_kv_cache_new", "deepseek_forward_with_cache", "deepseek_generate",
+    "deepseek_train_step", "deepseek_fit",
+    "deepseek_tool_call_marker", "deepseek_tool_result_marker", "deepseek_parse_tool_call",
+    "deepseek_tool_calc", "deepseek_default_tool", "deepseek_agent_loop", "deepseek_agent_run"
+  ],
+  "references": [
+    "../../bcl/src/Tensor/Tensor.axproj",
+    "../../bcl/src/Transformer/Transformer.axproj",
+    "../../bcl/src/Json/Json.axproj",
+    "../../bcl/src/Nlp/Nlp.axproj"
+  ]
+}
