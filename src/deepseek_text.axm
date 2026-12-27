@@ -1,0 +1,38 @@
+; AXIOM DeepSeek text helpers: tokenize text, train from token windows and
+; decode generated continuations using Axiom.BCL.Nlp.
+
+(use coll [vec len push! range])
+(use str [append])
+
+(defn deepseek_complete_text (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
+                              (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
+                              (prompt Str) (max_new_tokens Int) -> Str
+  (let ((ids (nlp_encode tok prompt)) (eos (nlp_eos_id tok)))
+    (let ((out (deepseek_generate m ids max_new_tokens eos)))
+      (if (<= (len out) (len ids))
+          ""
+          (nlp_decode tok (slice out (len ids) (len out)))))))
+
+(defn deepseek_fit_text (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
+                         (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
+                         (text Str) (seq_len Int) (epochs Int) (lr F64)
+  -> (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)
+  (when (<= seq_len 0) (panic "deepseek_fit_text: seq_len must be positive"))
+  (when (> seq_len (deepseek_max_seq m))
+    (panic "deepseek_fit_text: seq_len exceeds model max_seq"))
+  (when (< epochs 0) (panic "deepseek_fit_text: epochs must be non-negative"))
+  (let ((ids (nlp_encode tok text)))
+    (when (< (len ids) 2)
+      (panic "deepseek_fit_text: text must tokenize to at least two tokens"))
+    (let ((limit (- (len ids) 1)))
+      (loop ((ep 0) (cur m))
+        (if (>= ep epochs)
+            cur
+            (let ((nextm (loop ((s 0) (wcur cur))
+                           (if (>= s limit)
+                               wcur
+                               (let ((nw (if (> (- limit s) seq_len) seq_len (- limit s))))
+                                 (let ((inp (slice ids s (+ s nw)))
+                                       (tgt (slice ids (+ s 1) (+ s 1 nw))))
+                                   (recur (+ s nw) (deepseek_train_step wcur inp tgt lr))))))))
+              (recur (+ ep 1) nextm)))))))

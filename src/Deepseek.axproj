@@ -15,7 +15,7 @@
     "deepseek_param", "deepseek_sigmoid", "deepseek_silu", "deepseek_swiglu_token",
     "deepseek_forward_logits", "deepseek_forward_cache", "deepseek_loss", "deepseek_predict_ids",
     "deepseek_kv_cache_new", "deepseek_forward_with_cache", "deepseek_generate",
-    "deepseek_train_step", "deepseek_fit",
+    "deepseek_train_step", "deepseek_fit", "deepseek_complete_text", "deepseek_fit_text",
     "deepseek_tool_call_marker", "deepseek_tool_result_marker", "deepseek_parse_tool_call",
     "deepseek_tool_calc", "deepseek_default_tool", "deepseek_agent_loop", "deepseek_agent_run"
   ],
