@@ -305,7 +305,7 @@
                    (if (= (len (at pair 0)) 0)
                        (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
                        (Some pair)))
-                  (None (let ((nonev (Opt (Tuple Str Str)) None)) nonev))))))))
+                  (None (let ((nonev (Opt (Tuple Str Str)) None)) nonev)))))))))
 
 ; ---------------------------------------------------------------------
 ; DeepSeek-R1 tool-call format compatibility
