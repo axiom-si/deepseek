@@ -669,7 +669,7 @@
                                 (push! two t2v)
                                 (let ((ver2 (deepseek_forward_with_cache m two (at ver 1))))
                                   (set! (at state) (tuple (at ver2 0) (at ver2 1)))
-                                  (set! (at step) (+ (at step) 2)))))))))))))
+                                  (set! (at step) (+ (at step) 2))))))))))))))
       out)))
 
 (defn deepseek_expert_load_histogram (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int))
