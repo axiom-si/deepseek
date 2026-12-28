@@ -5,7 +5,7 @@
 ;
 ; params layout (all tensors are (Tuple (Vec Int) (Vec F64))):
 ;   0 token_embedding [vocab, D] (input embedding only; LM head is untied)
-;   per layer l (base = 1 + l * (16 + 3*E)):
+;   per layer l (base = 1 + l * (13 + 3*E)):
 ;     +0  W_DKV   [D, d_c]          compressed KV latent (MLA)
 ;     +1  W_KR    [D, d_r]          decoupled RoPE key projection
 ;     +2  W_Q     [D, heads*d_c]    compressed query projection
@@ -181,7 +181,7 @@
 (defn deepseek_dr (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
   (deepseek_even_min2 (div (at m 2) 4)))
 (defn deepseek_stride (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
-  (+ 16 (* 3 (at m 5))))
+  (+ 13 (* 3 (at m 5))))
 (defn deepseek_final_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
   (+ 1 (* (at m 3) (deepseek_stride m))))
 (defn deepseek_lm_head_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
