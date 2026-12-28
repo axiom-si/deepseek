@@ -1,0 +1,16 @@
+{
+  "$schema": "https://axiom-lang.local/schema/axproj-1.0.json",
+  "name": "DeepseekAudit",
+  "version": "1.0.0",
+  "description": "DebugAudit suite for the AXIOM DeepSeek-style LLM project: MoE layer, KV cache, from-scratch training, function calling and agent loop.",
+  "author": "AXIOM",
+  "outputType": "staticLibrary",
+  "outputName": "DeepseekAudit",
+  "outputDirectory": "bin",
+  "targetTriple": "x86_64-pc-windows-msvc",
+  "references": [
+    "../../../deepseek/src/Deepseek.axproj",
+    "../../../bcl/src/DebugAudit/DebugAudit.axproj"
+  ],
+  "sources": { "include": [ "**/*.axm" ], "exclude": [ "bin/**", "obj/**" ] }
+}
