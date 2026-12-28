@@ -424,9 +424,9 @@
                                  (let ((id (at input_ids (+ ti 1))))
                                    (for (d (range 0 dim))
                                      (set! (at g0 (+ (* id dim) d)) (+ (at g0 (+ (* id dim) d)) (at de (+ (* ti dim) d))))))))
-                             cur))
+                             cur_mtp))
                            cur))
-              (let ((dx (loop ((l (- layers 1)) (cdx cur))
+              (let ((dx (loop ((l (- layers 1)) (cdx cur_mtp))
                           (if (< l 0)
                               cdx
                               (let ((entry (at details (+ l 1))))
@@ -442,7 +442,8 @@
                         (set! (at g0 (+ (* id dim) d)) (+ (at g0 (+ (* id dim) d)) (at dxf (+ (* ti dim) d)))))))
                   (tuple grads load_all)))))))))
 
-(defn deepseek_clip_grads (grads (Vec (Tuple (Vec Int) (Vec F64))) (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))) -> Unit
+(defn deepseek_clip_grads (grads (Vec (Tuple (Vec Int) (Vec F64))) (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)))
+  -> Unit
   (let ((norm2 (Ref F64) (ref 0.0)))
     (for (i (range 0 (len grads)))
       (when (not (deepseek_is_frozen m i))
