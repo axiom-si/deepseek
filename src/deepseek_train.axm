@@ -445,6 +445,7 @@
                             (set! (at g0 (+ (* id dim) d))
                                   (+ (at g0 (+ (* id dim) d)) (at deb (+ (* ti dim) d))))))))))
                 (let ((rfinal (deepseek_rmsnorm_backward last_out (at ps final_idx) (at dhnorm) 1.0e-6)))
+                  (println (fmt "DEBUG dhnorm={} dx0={}" (at (at dhnorm) 1) (at (at (at rfinal 0) 1) 0)))
                   (deepseek_add_grad grads final_idx (at rfinal 1))
                   (let ((dx (deepseek_backward_layers m details (at rfinal 0) grads load_all))
                         (dxf (at dx 1))
