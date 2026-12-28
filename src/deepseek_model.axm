@@ -590,7 +590,7 @@
       (for (ti (range 0 hrows))
         (for (d (range 0 dim))
           (set! (at concatf (+ (* ti (* 2 dim)) d)) (at hf (+ (* ti dim) d)))
-          (set! (at concatf (+ (* ti (* 2 dim)) dim d)) (at embf (+ (* (+ ti 1) dim) d)))))
+          (set! (at concatf (+ (* ti (* 2 dim)) dim d)) (at embf (+ (* (at input_ids (+ ti 1)) dim) d)))))
       (let ((x_concat (tensor_f64_new [hrows (* 2 dim)] concatf))
             (u (tensor_f64_matmul x_concat (at ps mtpidx)))
             (scale (/ 1.0 (sqrt (toF64 dim)))))

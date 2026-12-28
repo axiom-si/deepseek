@@ -1,22 +1,37 @@
 ; AXIOM DeepSeek function-calling protocol and agent loop.
 ;
-; Tool-call protocol emitted/parsed by the model:
-;   <tool_call>{"name":"calc","arguments":"2+3*4"}</tool_call>
-; The agent appends responses and <tool_result>...</tool_result> context and
-; loops until a response contains no tool call or max_steps is reached.
+; Supported tool-call formats:
+;   legacy: <tool_call>{"name":"calc","arguments":"2+3*4"}</tool_call>
+;   R1:     <｜tool▁calls▁begin｜><｜tool▁call▁begin｜><function=calc><｜tool▁sep｜>
+;           ```json
+;           {"arguments": "2+3*4"}
+;           ```<｜tool▁call▁end｜><｜tool▁calls▁end｜>
+;
+; Parsing is total (malformed JSON returns None, never panics). The built-in
+; calculator returns "error: ..." strings instead of panicking, supports
+; decimals, and the agent loop bounds context length.
 
 (use coll [vec len push! range])
 (use str [chars append join])
 (use math [sqrt abs floor])
 
+(def deepseek_r1_calls_begin Str "<｜tool▁calls▁begin｜>")
+(def deepseek_r1_call_begin Str "<｜tool▁call▁begin｜>")
+(def deepseek_r1_call_sep Str "<｜tool▁sep｜>")
+(def deepseek_r1_call_end Str "<｜tool▁call▁end｜>")
+(def deepseek_r1_calls_end Str "<｜tool▁calls▁end｜>")
+
 (defn deepseek_tool_call_marker -> Str
   "<tool_call>")
 (defn deepseek_tool_result_marker -> Str
   "<tool_result>")
+(defn deepseek_r1_tool_call_marker -> Str
+  deepseek_r1_calls_begin)
+(defn deepseek_r1_tool_result_marker -> Str
+  "<｜tool▁response▁begin｜>")
 
 (defn deepseek_chars_sub (cs (Vec Char)) (start Int) (end Int) -> Str
-  (loop ((i start) (out ""))
-    (if (>= i end) out (recur (+ i 1) (append out (str (at cs i)))))))
+  (join "" (for_collect (i (range start end)) (str (at cs i)))))
 
 (defn deepseek_find_pattern (cs (Vec Char)) (pat (Vec Char)) (start Int) -> Int
   (let ((n (len cs)) (m (len pat)))
@@ -29,37 +44,318 @@
                 (if ok i (recur (+ i 1)))))))))
 
 (defn deepseek_collapse_ws (s Str) -> Str
-  (deepseek_chars_sub (chars s) 0 (len (chars s))))
+  (let ((cs (chars s)) (n (len cs)) (parts (Vec Str) (vec)) (inws (Ref Bool) (ref false)))
+    (for (i (range 0 n))
+      (let ((c (at cs i))
+            (o (ord c))
+            (ws (or (= o 32) (or (= o 9) (or (= o 10) (= o 13))))))
+        (if ws
+            (when (not (at inws)) (push! parts " ") (set! (at inws) true))
+            (let () (push! parts (str c)) (set! (at inws) false)))))
+    (join "" parts)))
+
+(defn deepseek_tail_chars (s Str) (max_chars Int) -> Str
+  (let ((cs (chars s)) (n (len cs)))
+    (if (<= n max_chars) s (deepseek_chars_sub cs (- n max_chars) n))))
+
+(defn deepseek_append_tool_result (context Str) (response Str) (result Str) -> Str
+  (append (append (append (append context response) "\n")
+                  (append (deepseek_tool_result_marker) result))
+          "</tool_result>\n"))
+
+; ---------------------------------------------------------------------
+; Total JSON scanner for tool-call objects (never panics)
+; ---------------------------------------------------------------------
+
+(defn deepseek_json_skip_ws (cs (Vec Char)) (n Int) (pos (Ref Int)) -> Unit
+  (loop ()
+    (if (and (< (at pos) n)
+             (let ((o (ord (at cs (at pos)))))
+               (or (= o 32) (or (= o 9) (or (= o 10) (= o 13))))))
+        (let () (set! (at pos) (+ (at pos) 1)) (recur))
+        ())))
+
+(defn deepseek_json_at (cs (Vec Char)) (i Int) -> Int
+  (ord (at cs i)))
+
+(defn deepseek_json_hex (c Char) -> Int
+  (let ((o (ord c)))
+    (cond
+      ((and (>= o 48) (<= o 57)) (- o 48))
+      ((and (>= o 65) (<= o 70)) (- o 55))
+      ((and (>= o 97) (<= o 102)) (- o 87))
+      (else -1))))
+
+(defn deepseek_json_parse_string (cs (Vec Char)) (n Int) (pos (Ref Int)) -> (Opt Str)
+  (deepseek_json_skip_ws cs n pos)
+  (if (or (>= (at pos) n) (not (= (deepseek_json_at cs (at pos)) 34)))
+      (let ((nonev (Opt Str) None)) nonev)
+      (let ((parts (Vec Str) (vec))
+            (done (Ref Bool) (ref false))
+            (ok (Ref Bool) (ref true)))
+        (set! (at pos) (+ (at pos) 1))
+        (while (and (not (at done)) (not (not (at ok))) (< (at pos) n))
+          (let ((eo (deepseek_json_at cs (at pos))))
+            (set! (at pos) (+ (at pos) 1))
+            (if (= eo 34)
+                (set! (at done) true)
+                (if (= eo 92)
+                    (if (>= (at pos) n)
+                        (set! (at ok) false)
+                        (let ((e (deepseek_json_at cs (at pos))))
+                          (set! (at pos) (+ (at pos) 1))
+                          (cond
+                            ((= e 34) (push! parts "\""))
+                            ((= e 92) (push! parts "\\"))
+                            ((= e 47) (push! parts "/"))
+                            ((= e 98) (push! parts (str (chr 8))))
+                            ((= e 102) (push! parts (str (chr 12))))
+                            ((= e 110) (push! parts "\n"))
+                            ((= e 114) (push! parts "\r"))
+                            ((= e 116) (push! parts "\t"))
+                            ((= e 117)
+                             (if (> (+ (at pos) 4) n)
+                                 (set! (at ok) false)
+                                 (let ((h0 (deepseek_json_hex (at cs (at pos))))
+                                       (h1 (deepseek_json_hex (at cs (+ (at pos) 1))))
+                                       (h2 (deepseek_json_hex (at cs (+ (at pos) 2))))
+                                       (h3 (deepseek_json_hex (at cs (+ (at pos) 3)))))
+                                   (if (or (< h0 0) (or (< h1 0) (or (< h2 0) (< h3 0))))
+                                       (set! (at ok) false)
+                                       (let ()
+                                         (set! (at pos) (+ (at pos) 4))
+                                         (push! parts (str (chr (+ (* 4096 h0) (+ (* 256 h1) (+ (* 16 h2) h3)))))))))))
+                            (else (set! (at ok) false)))))
+                    (push! parts (str (at cs (- (at pos) 1))))))))
+        (if (and (at done) (at ok))
+            (Some (join "" parts))
+            (let ((nonev (Opt Str) None)) nonev)))))
+
+(defn deepseek_json_literal (cs (Vec Char)) (n Int) (pos (Ref Int)) (word Str) -> Bool
+  (let ((wc (chars word)) (m (len wc)))
+    (if (> (+ (at pos) m) n)
+        false
+        (let ((ok (loop ((j 0))
+                     (if (= j m) true
+                         (if (= (at cs (+ (at pos) j)) (at wc j)) (recur (+ j 1)) false)))))
+          (if ok (let () (set! (at pos) (+ (at pos) m)) true) false)))))
+
+(defn deepseek_json_number (cs (Vec Char)) (n Int) (pos (Ref Int)) -> Bool
+  (let ((start (at pos)))
+    (when (and (< (at pos) n) (= (ord (at cs (at pos))) 45)) (set! (at pos) (+ (at pos) 1)))
+    (if (or (>= (at pos) n) (not (and (>= (ord (at cs (at pos))) 48) (<= (ord (at cs (at pos))) 57))))
+        false
+        (let ()
+          (if (= (ord (at cs (at pos))) 48)
+              (set! (at pos) (+ (at pos) 1))
+              (loop ()
+                (if (and (< (at pos) n)
+                         (let ((o (ord (at cs (at pos))))) (and (>= o 48) (<= o 57))))
+                    (let () (set! (at pos) (+ (at pos) 1)) (recur))
+                    ())))
+          (when (and (< (at pos) n) (= (ord (at cs (at pos))) 46))
+            (let () (set! (at pos) (+ (at pos) 1))
+              (if (or (>= (at pos) n)
+                      (not (let ((o (ord (at cs (at pos))))) (and (>= o 48) (<= o 57)))))
+                  (set! (at pos) start)
+                  (loop ()
+                    (if (and (< (at pos) n)
+                             (let ((o (ord (at cs (at pos))))) (and (>= o 48) (<= o 57))))
+                        (let () (set! (at pos) (+ (at pos) 1)) (recur))
+                        ())))))
+          (when (< (at pos) n)
+            (when (or (= (ord (at cs (at pos))) 101) (= (ord (at cs (at pos))) 69))
+              (let () (set! (at pos) (+ (at pos) 1))
+                (when (and (< (at pos) n)
+                           (or (= (ord (at cs (at pos))) 43) (= (ord (at cs (at pos))) 45)))
+                  (set! (at pos) (+ (at pos) 1)))
+                (if (or (>= (at pos) n)
+                        (not (let ((o (ord (at cs (at pos))))) (and (>= o 48) (<= o 57)))))
+                    (set! (at pos) start)
+                    (loop ()
+                      (if (and (< (at pos) n)
+                               (let ((o (ord (at cs (at pos))))) (and (>= o 48) (<= o 57))))
+                          (let () (set! (at pos) (+ (at pos) 1)) (recur))
+                          ()))))))
+          (> (at pos) start)))))
+
+(defn deepseek_json_skip_value (cs (Vec Char)) (n Int) (pos (Ref Int)) -> Bool
+  (deepseek_json_skip_ws cs n pos)
+  (if (>= (at pos) n)
+      false
+      (let ((c (at cs (at pos))))
+        (cond
+          ((= (ord c) 123)
+           (let () (set! (at pos) (+ (at pos) 1)) (deepseek_json_skip_object cs n pos)))
+          ((= (ord c) 91)
+           (let () (set! (at pos) (+ (at pos) 1))
+             (deepseek_json_skip_ws cs n pos)
+             (if (and (< (at pos) n) (= (ord (at cs (at pos))) 93))
+                 (let () (set! (at pos) (+ (at pos) 1)) true)
+                 (loop ((first true))
+                   (if (not (deepseek_json_skip_value cs n pos))
+                       false
+                       (let ()
+                         (deepseek_json_skip_ws cs n pos)
+                         (if (>= (at pos) n)
+                             false
+                             (if (= (ord (at cs (at pos))) 93)
+                                 (let () (set! (at pos) (+ (at pos) 1)) true)
+                                 (if (= (ord (at cs (at pos))) 44)
+                                     (let () (set! (at pos) (+ (at pos) 1)) (recur false))
+                                     false)))))))))
+          ((= (ord c) 34)
+           (match (deepseek_json_parse_string cs n pos) ((Some _s) true) (None false)))
+          ((= (ord c) 116) (deepseek_json_literal cs n pos "true"))
+          ((= (ord c) 102) (deepseek_json_literal cs n pos "false"))
+          ((= (ord c) 110) (deepseek_json_literal cs n pos "null"))
+          (else (deepseek_json_number cs n pos))))))
+
+(defn deepseek_json_skip_object (cs (Vec Char)) (n Int) (pos (Ref Int)) -> Bool
+  (deepseek_json_skip_ws cs n pos)
+  (if (and (< (at pos) n) (= (ord (at cs (at pos))) 125))
+      (let () (set! (at pos) (+ (at pos) 1)) true)
+      (loop ()
+        (match (deepseek_json_parse_string cs n pos)
+          ((Some _key)
+           (deepseek_json_skip_ws cs n pos)
+           (if (or (>= (at pos) n) (not (= (ord (at cs (at pos))) 58)))
+               false
+               (let () (set! (at pos) (+ (at pos) 1))
+                 (if (deepseek_json_skip_value cs n pos)
+                     (let ()
+                       (deepseek_json_skip_ws cs n pos)
+                       (if (>= (at pos) n)
+                           false
+                           (if (= (ord (at cs (at pos))) 125)
+                               (let () (set! (at pos) (+ (at pos) 1)) true)
+                               (if (= (ord (at cs (at pos))) 44)
+                                   (let () (set! (at pos) (+ (at pos) 1)) (recur))
+                                   false))))
+                     false))))
+          (None false)))))
+
+; Parse a flat tool-call JSON object; Parse a flat tool-call JSON object and extract string members name/arguments.
+(defn deepseek_json_tool_object (cs (Vec Char)) (n Int) (pos (Ref Int)) -> (Opt (Tuple Str Str))
+  (deepseek_json_skip_ws cs n pos)
+  (if (or (>= (at pos) n) (not (= (deepseek_json_at cs (at pos)) 123)))
+      (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+      (let ((name (Ref Str) (ref ""))
+            (args (Ref Str) (ref ""))
+            (ok (Ref Bool) (ref true))
+            (done (Ref Bool) (ref false)))
+        (set! (at pos) (+ (at pos) 1))
+        (deepseek_json_skip_ws cs n pos)
+        (when (and (< (at pos) n) (= (deepseek_json_at cs (at pos)) 125))
+          (let () (set! (at pos) (+ (at pos) 1)) (set! (at done) true)))
+        (while (and (not (at done)) (at ok))
+          (match (deepseek_json_parse_string cs n pos)
+            ((Some k)
+             (deepseek_json_skip_ws cs n pos)
+             (if (or (>= (at pos) n) (not (= (deepseek_json_at cs (at pos)) 58)))
+                 (set! (at ok) false)
+                 (let ()
+                   (set! (at pos) (+ (at pos) 1))
+                   (deepseek_json_skip_ws cs n pos)
+                   (if (and (< (at pos) n) (= (deepseek_json_at cs (at pos)) 34))
+                       (match (deepseek_json_parse_string cs n pos)
+                         ((Some v)
+                          (when (= k "name") (set! (at name) v))
+                          (when (= k "arguments") (set! (at args) v)))
+                         (None (set! (at ok) false)))
+                       (when (not (deepseek_json_skip_value cs n pos))
+                         (set! (at ok) false))))))
+            (None (set! (at ok) false)))
+          (when (at ok)
+            (deepseek_json_skip_ws cs n pos)
+            (if (>= (at pos) n)
+                (set! (at ok) false)
+                (cond
+                  ((= (deepseek_json_at cs (at pos)) 125)
+                   (let () (set! (at pos) (+ (at pos) 1)) (set! (at done) true)))
+                  ((= (deepseek_json_at cs (at pos)) 44)
+                   (set! (at pos) (+ (at pos) 1)))
+                  (else (set! (at ok) false))))))
+        (if (and (at done) (at ok) (> (len (at name)) 0))
+            (Some (tuple (at name) (at args)))
+            (let ((nonev (Opt (Tuple Str Str)) None)) nonev)))))
+(defn deepseek_parse_json_tool_body (body Str) -> (Opt (Tuple Str Str))
+  (let ((cs (chars body)) (n (len cs)) (pos (Ref Int) (ref 0)))
+    (let ((res (deepseek_json_tool_object cs n pos)))
+      (deepseek_json_skip_ws cs n pos)
+      (if (= (at pos) n) res
+          (let ((nonev (Opt (Tuple Str Str)) None)) nonev)))))
 
 (defn deepseek_format_tool_call (name Str) (arguments Str) -> Str
   (append (append (append (append (deepseek_tool_call_marker) "{\"name\":") (json_string name))
                   ",\"arguments\":")
           (append (append (json_string arguments) "}") "</tool_call>")))
 
-(defn deepseek_json_member_str (nodes (Vec (Tuple Str Str Str Int))) (parent Int) (key Str) -> Str
-  (let ((idx (match (json_get nodes parent key) ((Some i) i) (None -1))))
-    (if (< idx 0)
-        ""
-        (match (json_value_str nodes idx) ((Some s) s) (None "")))))
-
 (defn deepseek_parse_tool_call (response Str) -> (Opt (Tuple Str Str))
   (let ((cs (chars response)) (open (chars (deepseek_tool_call_marker))) (close (chars "</tool_call>")))
     (let ((s (deepseek_find_pattern cs open 0)))
       (if (< s 0)
-          (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
-          (let ((body_start (+ s (len open))))
-            (let ((e (deepseek_find_pattern cs close body_start)))
-              (if (< e 0)
-                  (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
-                  (let ((nodes (json_parse (deepseek_chars_sub cs body_start e))))
-                    (let ((name (deepseek_json_member_str nodes 0 "name"))
-                          (args (deepseek_json_member_str nodes 0 "arguments")))
-                      (if (= (len name) 0)
-                          (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
-                          (Some (tuple name args))))))))))))
+          (deepseek_r1_parse_tool_call response)
+          (let ((body_start (+ s (len open)))
+                (e (deepseek_find_pattern cs close (+ s (len open)))))
+            (if (< e 0)
+                (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+                (deepseek_parse_json_tool_body (deepseek_chars_sub cs body_start e))))))))
 
 ; ---------------------------------------------------------------------
-; Built-in calculator tool (integer/decimal + - * / parentheses)
+; DeepSeek-R1 tool-call format compatibility
+; ---------------------------------------------------------------------
+
+(defn deepseek_r1_format_tool_call (name Str) (arguments Str) -> Str
+  (append (append (append (append (append (append deepseek_r1_calls_begin deepseek_r1_call_begin)
+                                          "<function=")
+                                  (append name ">"))
+                          deepseek_r1_call_sep)
+                  (append (append "```json\n{\"arguments\":" (json_string arguments))
+                          "}\n```"))
+          (append deepseek_r1_call_end deepseek_r1_calls_end)))
+
+(defn deepseek_r1_parse_tool_call (response Str) -> (Opt (Tuple Str Str))
+  (let ((cs (chars response))
+        (b (deepseek_find_pattern cs (chars deepseek_r1_call_begin) 0)))
+    (if (< b 0)
+        (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+        (let ((bs (+ b (len (chars deepseek_r1_call_begin))))
+              (e (deepseek_find_pattern cs (chars deepseek_r1_call_end) b)))
+          (if (< e 0)
+              (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+              (let ((block (deepseek_chars_sub cs bs e))
+                    (fstart (deepseek_find_pattern (chars block) (chars "<function=") 0)))
+                (if (< fstart 0)
+                    (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+                    (let ((nstart (+ fstart (len (chars "<function="))))
+                          (bc (chars block)))
+                      (let ((nend (loop ((i nstart))
+                                    (if (or (>= i (len bc)) (= (ord (at bc i)) 62)) i (recur (+ i 1))))))
+                        (if (>= nend (len bc))
+                            (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+                            (let ((name (deepseek_chars_sub bc nstart nend))
+                                  (sep (deepseek_find_pattern bc (chars deepseek_r1_call_sep) nend)))
+                              (if (< sep 0)
+                                  (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+                                  (let ((body (deepseek_chars_sub bc (+ sep (len (chars deepseek_r1_call_sep))) (len bc)))
+                                        (bcs (chars body))
+                                        (fence (deepseek_find_pattern bcs (chars "```") 0)))
+                                    (let ((jstart (if (< fence 0)
+                                                      (deepseek_find_pattern bcs (chars "{") 0)
+                                                      (deepseek_find_pattern bcs (chars "{") (+ fence 3))))
+                                          (jend (if (< fence 0) (len bcs) (deepseek_find_pattern bcs (chars "```") (+ fence 3)))))
+                                      (if (or (< jstart 0) (or (< jend 0) (<= jend jstart)))
+                                          (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+                                          (match (deepseek_parse_json_tool_body (deepseek_chars_sub bcs jstart jend))
+                                            ((Some pair)
+                                             (if (= (len (at pair 0)) 0)
+                                                 (Some (tuple name (at pair 1)))
+                                                 (Some pair)))
+                                            (None (let ((nonev (Opt (Tuple Str Str)) None)) nonev))))))))))))))))))
+
+; ---------------------------------------------------------------------
+; Built-in calculator tool (decimal + - * / parentheses, total)
 ; ---------------------------------------------------------------------
 
 (defn deepseek_calc_skip (cs (Vec Char)) (n Int) (pos (Ref Int)) -> Unit
@@ -68,77 +364,130 @@
         (let () (set! (at pos) (+ (at pos) 1)) (recur))
         ())))
 
-(defn deepseek_calc_expr (cs (Vec Char)) (n Int) (pos (Ref Int)) -> F64
-  (let ((acc (deepseek_calc_term cs n pos)))
-    (loop ((value acc))
-      (deepseek_calc_skip cs n pos)
-      (if (>= (at pos) n)
-          value
-          (let ((c (ord (at cs (at pos)))))
-            (if (= c 43)
-                (let () (set! (at pos) (+ (at pos) 1)) (recur (+ value (deepseek_calc_term cs n pos))))
-                (if (= c 45)
-                    (let () (set! (at pos) (+ (at pos) 1)) (recur (- value (deepseek_calc_term cs n pos))))
-                    value)))))))
+(defn deepseek_calc_err (msg Str) -> (Res F64 Str)
+  (let ((e (Res F64 Str) (Err msg))) e))
+(defn deepseek_calc_ok (v F64) -> (Res F64 Str)
+  (let ((r (Res F64 Str) (Ok v))) r))
 
-(defn deepseek_calc_term (cs (Vec Char)) (n Int) (pos (Ref Int)) -> F64
-  (let ((acc (deepseek_calc_factor cs n pos)))
-    (loop ((value acc))
-      (deepseek_calc_skip cs n pos)
-      (if (>= (at pos) n)
-          value
-          (let ((c (ord (at cs (at pos)))))
-            (if (= c 42)
-                (let () (set! (at pos) (+ (at pos) 1)) (recur (* value (deepseek_calc_factor cs n pos))))
-                (if (= c 47)
-                    (let ()
-                      (set! (at pos) (+ (at pos) 1))
-                      (let ((d (deepseek_calc_factor cs n pos)))
-                        (when (= d 0.0) (panic "deepseek_tool_calc: division by zero"))
-                        (recur (/ value d))))
-                    value)))))))
+(defn deepseek_calc_expr (cs (Vec Char)) (n Int) (pos (Ref Int)) -> (Res F64 Str)
+  (let ((first (deepseek_calc_term cs n pos)))
+    (match first
+      ((Err msg) (deepseek_calc_err msg))
+      ((Ok acc)
+       (loop ((value acc))
+         (deepseek_calc_skip cs n pos)
+         (if (>= (at pos) n)
+             (deepseek_calc_ok value)
+             (let ((c (ord (at cs (at pos)))))
+               (if (= c 43)
+                   (let ()
+                     (set! (at pos) (+ (at pos) 1))
+                     (match (deepseek_calc_term cs n pos)
+                       ((Err msg) (deepseek_calc_err msg))
+                       ((Ok rhs) (recur (+ value rhs)))))
+                   (if (= c 45)
+                       (let ()
+                         (set! (at pos) (+ (at pos) 1))
+                         (match (deepseek_calc_term cs n pos)
+                           ((Err msg) (deepseek_calc_err msg))
+                           ((Ok rhs) (recur (- value rhs)))))
+                       (deepseek_calc_ok value))))))))))
 
-(defn deepseek_calc_factor (cs (Vec Char)) (n Int) (pos (Ref Int)) -> F64
+(defn deepseek_calc_term (cs (Vec Char)) (n Int) (pos (Ref Int)) -> (Res F64 Str)
+  (let ((first (deepseek_calc_factor cs n pos)))
+    (match first
+      ((Err msg) (deepseek_calc_err msg))
+      ((Ok acc)
+       (loop ((value acc))
+         (deepseek_calc_skip cs n pos)
+         (if (>= (at pos) n)
+             (deepseek_calc_ok value)
+             (let ((c (ord (at cs (at pos)))))
+               (if (= c 42)
+                   (let ()
+                     (set! (at pos) (+ (at pos) 1))
+                     (match (deepseek_calc_factor cs n pos)
+                       ((Err msg) (deepseek_calc_err msg))
+                       ((Ok rhs) (recur (* value rhs)))))
+                   (if (= c 47)
+                       (let ()
+                         (set! (at pos) (+ (at pos) 1))
+                         (match (deepseek_calc_factor cs n pos)
+                           ((Err msg) (deepseek_calc_err msg))
+                           ((Ok rhs)
+                            (if (= rhs 0.0) (deepseek_calc_err "division by zero") (recur (/ value rhs))))))
+                       (deepseek_calc_ok value))))))))))
+
+(defn deepseek_calc_factor (cs (Vec Char)) (n Int) (pos (Ref Int)) -> (Res F64 Str)
   (deepseek_calc_skip cs n pos)
-  (if (>= (at pos) n) (panic "deepseek_tool_calc: unexpected end of expression")
+  (if (>= (at pos) n)
+      (deepseek_calc_err "unexpected end of expression")
       (let ((c (ord (at cs (at pos)))))
         (if (= c 40)
             (let ()
               (set! (at pos) (+ (at pos) 1))
-              (let ((v (deepseek_calc_expr cs n pos)))
-                (deepseek_calc_skip cs n pos)
-                (when (or (>= (at pos) n) (not (= (ord (at cs (at pos))) 41)))
-                  (panic "deepseek_tool_calc: missing closing parenthesis"))
-                (set! (at pos) (+ (at pos) 1))
-                v))
+              (match (deepseek_calc_expr cs n pos)
+                ((Err msg) (deepseek_calc_err msg))
+                ((Ok v)
+                 (deepseek_calc_skip cs n pos)
+                 (if (or (>= (at pos) n) (not (= (ord (at cs (at pos))) 41)))
+                     (deepseek_calc_err "missing closing parenthesis")
+                     (let () (set! (at pos) (+ (at pos) 1)) (deepseek_calc_ok v))))))
             (if (= c 45)
-                (let () (set! (at pos) (+ (at pos) 1)) (- (deepseek_calc_factor cs n pos)))
+                (let ()
+                  (set! (at pos) (+ (at pos) 1))
+                  (match (deepseek_calc_factor cs n pos)
+                    ((Err msg) (deepseek_calc_err msg))
+                    ((Ok v) (deepseek_calc_ok (- v)))))
                 (if (= c 43)
-                    (let () (set! (at pos) (+ (at pos) 1)) (deepseek_calc_factor cs n pos))
-                    (if (and (>= c 48) (<= c 57))
-                        (let ((start (at pos)))
-                          (let ((value (loop ((i start) (acc 0.0))
-                                         (if (and (< i n)
-                                                  (let ((d (ord (at cs i)))) (and (>= d 48) (<= d 57))))
-                                             (recur (+ i 1) (+ (* acc 10.0) (toF64 (- (ord (at cs i)) 48))))
-                                             (let () (set! (at pos) i) acc)))))
-                            value))
-                        (panic "deepseek_tool_calc: unexpected character in expression"))))))))
+                    (let ()
+                      (set! (at pos) (+ (at pos) 1))
+                      (deepseek_calc_factor cs n pos))
+                    (if (or (and (>= c 48) (<= c 57)) (= c 46))
+                        (let ((start (at pos))
+                              (seen_dot (Ref Bool) (ref false))
+                              (digits (Ref Int) (ref 0))
+                              (value (Ref F64) (ref 0.0))
+                              (scale (Ref F64) (ref 0.1)))
+                          (loop ()
+                            (if (>= (at pos) n)
+                                ()
+                                (let ((d (ord (at cs (at pos)))))
+                                  (if (and (>= d 48) (<= d 57))
+                                      (let ()
+                                        (if (at seen_dot)
+                                            (let ()
+                                              (set! (at value) (+ (at value) (* (- (toF64 d) 48.0) (at scale))))
+                                              (set! (at scale) (* (at scale) 0.1)))
+                                            (set! (at value) (+ (* (at value) 10.0) (- (toF64 d) 48.0))))
+                                        (set! (at digits) (+ (at digits) 1))
+                                        (set! (at pos) (+ (at pos) 1))
+                                        (recur))
+                                      (if (and (= d 46) (not (at seen_dot)))
+                                          (let ()
+                                            (set! (at seen_dot) true)
+                                            (set! (at pos) (+ (at pos) 1))
+                                            (recur))
+                                          ())))))
+                          (if (= (at digits) 0)
+                              (let () (set! (at pos) start) (deepseek_calc_err "expected number"))
+                              (deepseek_calc_ok (at value))))
+                        (deepseek_calc_err "unexpected character in expression"))))))))
 
 (defn deepseek_tool_calc (expr Str) -> Str
   (let ((cs (chars expr)) (pos (Ref Int) (ref 0)))
-    (let ((v (deepseek_calc_expr cs (len cs) pos)))
-      (deepseek_calc_skip cs (len cs) pos)
-      (when (< (at pos) (len cs))
-        (panic "deepseek_tool_calc: trailing characters in expression"))
-      (if (= v (floor v))
-          (str (toInt v))
-          (fmt "{}" v)))))
+    (match (deepseek_calc_expr cs (len cs) pos)
+      ((Err msg) (append "error: " msg))
+      ((Ok v)
+       (let ()
+         (deepseek_calc_skip cs (len cs) pos)
+         (if (< (at pos) (len cs))
+             (append "error: " "trailing characters in expression")
+             (if (= v (floor v)) (str (toInt v)) (fmt "{}" v))))))))
 
 (defn deepseek_reverse_text (s Str) -> Str
-  (let ((cs (chars s)) (out ""))
-    (loop ((i (- (len cs) 1)) (acc ""))
-      (if (< i 0) acc (recur (- i 1) (append acc (str (at cs i))))))))
+  (let ((cs (chars s)) (n (len cs)))
+    (join "" (for_collect (i (range 0 n)) (str (at cs (- (- n 1) i)))))))
 
 (defn deepseek_default_tool (name Str) (arguments Str) -> Str
   (cond
@@ -151,11 +500,10 @@
 (defn deepseek_chat_prompt (system Str) (user Str) -> Str
   (append "<|system|>\n" (append system (append "\n<|user|>\n" (append user "\n<|assistant|>\n")))))
 
-; Generic agent loop. generator maps the current context string to newly
-; generated assistant text; handler(name, arguments) executes a tool.
+; Generic agent loop with bounded context and total tool-call parsing.
 (defn deepseek_agent_loop (prompt Str) (handler (-> Str Str Str)) (generator (-> Str Str)) (max_steps Int) -> Str
   (when (<= max_steps 0) (panic "deepseek_agent_loop: max_steps must be positive"))
-  (loop ((step 0) (context prompt) (last ""))
+  (loop ((step 0) (context (deepseek_tail_chars prompt 4096)) (last ""))
     (if (>= step max_steps)
         last
         (let ((response (generator context)))
@@ -164,9 +512,8 @@
               ((Some tc)
                (let ((tool_name (at tc 0)) (tool_args (at tc 1)))
                  (let ((result (handler tool_name tool_args)))
-                   (let ((next_ctx (append context (append response
-                                                (append "\n" (append (deepseek_tool_result_marker)
-                                                                     (append result (append "</tool_result>\n" "Tool result: "))))))))
+                   (let ((next_ctx (deepseek_tail_chars
+                                     (deepseek_append_tool_result context response result) 4096)))
                      (recur (+ step 1) next_ctx response)))))
               (None response)))))))
 
@@ -174,22 +521,25 @@
                           (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
                           (prompt Str) (handler (-> Str Str Str)) (max_steps Int) (max_new_tokens Int) -> Str
   (when (<= max_steps 0) (panic "deepseek_agent_run: max_steps must be positive"))
-  (let ((eos (nlp_eos_id tok)))
+  (let ((eos (nlp_eos_id tok))
+        (limit (deepseek_max_seq model)))
     (loop ((step 0) (context prompt) (last ""))
       (if (>= step max_steps)
           last
-          (let ((ids (nlp_encode tok context)))
-            (let ((out (deepseek_generate model ids max_new_tokens eos)))
-              (let ((response (if (<= (len out) (len ids))
-                                  ""
-                                  (nlp_decode tok (slice out (len ids) (len out))))))
-                (let ((call (deepseek_parse_tool_call response)))
-                  (match call
-                    ((Some tc)
-                     (let ((tool_name (at tc 0)) (tool_args (at tc 1)))
-                       (let ((result (handler tool_name tool_args)))
-                         (let ((next_ctx (append context (append response
-                                                      (append "\n" (append (deepseek_tool_result_marker)
-                                                                           (append result (append "</tool_result>\n" "Tool result: "))))))))
-                           (recur (+ step 1) next_ctx response)))))
-                    (None response))))))))))
+          (let ((ids (deepseek_window_ids (nlp_encode tok context) limit (min 16 (div limit 2)))))
+            (let ((budget (- limit (len ids))))
+              (if (<= budget 0)
+                  last
+                  (let ((out (deepseek_generate model ids (min max_new_tokens budget) eos)))
+                    (let ((response (if (<= (len out) (len ids))
+                                        ""
+                                        (nlp_decode tok (slice out (len ids) (len out))))))
+                      (let ((call (deepseek_parse_tool_call response)))
+                        (match call
+                          ((Some tc)
+                           (let ((tool_name (at tc 0)) (tool_args (at tc 1)))
+                             (let ((result (handler tool_name tool_args)))
+                               (let ((next_ctx (deepseek_tail_chars
+                                                 (deepseek_append_tool_result context response result) 4096)))
+                                 (recur (+ step 1) next_ctx response)))))
+                          (None response))))))))))))
