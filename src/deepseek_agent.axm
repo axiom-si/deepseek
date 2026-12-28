@@ -276,7 +276,7 @@
                   ((= (deepseek_json_at cs (at pos)) 44)
                    (set! (at pos) (+ (at pos) 1)))
                   (else (set! (at ok) false))))))
-        (if (and (at done) (at ok) (> (len (at name)) 0))
+        (if (and (at done) (at ok))
             (Some (tuple (at name) (at args)))
             (let ((nonev (Opt (Tuple Str Str)) None)) nonev)))))
 (defn deepseek_parse_json_tool_body (body Str) -> (Opt (Tuple Str Str))
@@ -300,7 +300,12 @@
                 (e (deepseek_find_pattern cs close (+ s (len open)))))
             (if (< e 0)
                 (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
-                (deepseek_parse_json_tool_body (deepseek_chars_sub cs body_start e))))))))
+                (match (deepseek_parse_json_tool_body (deepseek_chars_sub cs body_start e))
+                  ((Some pair)
+                   (if (= (len (at pair 0)) 0)
+                       (let ((nonev (Opt (Tuple Str Str)) None)) nonev)
+                       (Some pair)))
+                  (None (let ((nonev (Opt (Tuple Str Str)) None)) nonev))))))))
 
 ; ---------------------------------------------------------------------
 ; DeepSeek-R1 tool-call format compatibility
