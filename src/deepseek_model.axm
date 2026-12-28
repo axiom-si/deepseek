@@ -326,7 +326,7 @@
           (let ((chosen (deepseek_topk_indices biased biasf topk))
                 (slotbase (* ti slot_stride act_stride)))
             (let ((sums (loop ((k 0) (acc 0.0))
-                          (if (= k topk) acc (recur (+ k 1) (at scoresf (+ (* ti experts) (at chosen k))))))))
+                          (if (= k topk) acc (recur (+ k 1) (+ acc (at scoresf (+ (* ti experts) (at chosen k)))))))))
               (set! (at sumsf ti) sums)
               (let ((sh (deepseek_swiglu_token_cached n2f (* ti dim) wg_sh wu_sh wd_sh dim ffdim acts slotbase)))
                 (for (d (range 0 dim))
