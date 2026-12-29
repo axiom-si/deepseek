@@ -486,7 +486,7 @@
       (push! out (at ps i)))
     (for (l (range 0 layers))
       (let ((bidx (+ (+ 1 (* l stride)) 8))
-            (bf (at (at out bidx) 1))
+            (bf (.values (at out bidx)))
             (target (/ (toF64 (* tokens topk)) (toF64 experts))))
         (for (e (range 0 experts))
           (set! (at bf e) (+ (at bf e) (/ (* deepseek_bias_lr (- target (at load_all (+ (* l experts) e))))
