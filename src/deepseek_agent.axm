@@ -522,7 +522,7 @@
                      (recur (+ step 1) next_ctx response)))))
               (None response)))))))
 
-(defn deepseek_agent_run (model (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
+(defn deepseek_agent_run (model (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
                           (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
                           (prompt Str) (handler (-> Str Str Str)) (max_steps Int) (max_new_tokens Int) -> Str
   (when (<= max_steps 0) (panic "deepseek_agent_run: max_steps must be positive"))

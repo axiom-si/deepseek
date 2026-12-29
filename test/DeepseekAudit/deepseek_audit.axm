@@ -6,11 +6,11 @@
 (use coll [vec len push! range])
 (use str [append])
 
-(defn audit_ds_set_coord (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
+(defn audit_ds_set_coord (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
                           (idx Int) (coord Int) (delta F64)
-  -> (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)
+  -> (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)
   (let ((ps (at m 0))
-        (out (Vec (Tuple (Vec Int) (Vec F64))) (vec)))
+        (out (Vec F64Tensor) (vec)))
     (for (i (range 0 (len ps)))
       (let ((sh (tensor_f64_shape (at ps i)))
             (df (at (at ps i) 1))
@@ -20,7 +20,7 @@
         (push! out (tensor_f64_new sh nf))))
     (tuple out (at m 1) (at m 2) (at m 3) (at m 4) (at m 5) (at m 6) (at m 7) (at m 8))))
 
-(defn audit_ds_fd_check (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
+(defn audit_ds_fd_check (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
                          (inp (Vec Int)) (tgt (Vec Int)) (idx Int) (coord Int) -> Bool
   (let ((eps 1.0e-5)
         (gr (deepseek_gradients m inp tgt true))

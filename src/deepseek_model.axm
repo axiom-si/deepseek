@@ -3,7 +3,7 @@
 ; Model tuple (arity preserved for ABI compatibility):
 ;   (params, vocab, d_model, n_layers, heads, n_experts, top_k, d_ff, max_seq)
 ;
-; params layout (all tensors are (Tuple (Vec Int) (Vec F64))):
+; params layout (all tensors are F64Tensor):
 ;   0 token_embedding [vocab, D] (input embedding only; LM head is untied)
 ;   per layer l (base = 1 + l * (13 + 3*E)):
 ;     +0  W_DKV   [D, d_c]          compressed KV latent (MLA)
@@ -50,7 +50,7 @@
     (tuple ns (div ns 65536))))
 
 (defn deepseek_rand_matrix (rows Int) (cols Int) (limit F64) (state Int)
-  -> (Tuple (Tuple (Vec Int) (Vec F64)) Int)
+  -> (Tuple F64Tensor Int)
   (let ((flat (Vec F64) (vec)))
     (let ((s (loop ((i 0) (st (mod (abs state) 2147483648)))
                (if (= i (* rows cols)) st
@@ -65,7 +65,7 @@
     (if (= (mod v 2) 0) v (+ v 1))))
 
 (defn deepseek_model_init (vocab Int) (d_model Int) (n_layers Int) (heads Int) (n_experts Int) (top_k Int) (d_ff Int) (max_seq Int) (seed Int)
-  -> (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)
+  -> (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)
   (when (or (<= vocab 0) (<= d_model 0) (<= n_layers 0) (<= heads 0) (<= n_experts 0) (<= top_k 0) (<= d_ff 0) (<= max_seq 1))
     (panic "deepseek_model_init: all dimensions must be positive (max_seq > 1)"))
   (when (not (= (mod d_model heads) 0))
@@ -89,7 +89,7 @@
         (lfs (sqrt (/ 6.0 (toF64 (+ d_model ff_shared)))))
         (lfe (sqrt (/ 6.0 (toF64 (+ d_model ff_expert)))))
         (lfp (sqrt (/ 6.0 (toF64 (+ d_model ff_shared)))))
-        (ps (Vec (Tuple (Vec Int) (Vec F64))) (vec))
+        (ps (Vec F64Tensor) (vec))
         (st (Ref Int) (ref (abs seed))))
     (let ((r (deepseek_rand_matrix vocab d_model le (at st))))
       (push! ps (at r 0)) (set! (at st) (at r 1)))
@@ -157,47 +157,47 @@
       (push! ps (at r 0)) (set! (at st) (at r 1)))
     (tuple ps vocab d_model n_layers heads n_experts top_k d_ff max_seq)))
 
-(defn deepseek_vocab_size (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_vocab_size (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 1))
-(defn deepseek_d_model (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_d_model (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 2))
-(defn deepseek_layers (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_layers (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 3))
-(defn deepseek_heads (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_heads (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 4))
-(defn deepseek_experts (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_experts (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 5))
-(defn deepseek_top_k (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_top_k (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 6))
-(defn deepseek_d_ff (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_d_ff (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 7))
-(defn deepseek_max_seq (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_max_seq (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (at m 8))
-(defn deepseek_param (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (i Int) -> (Tuple (Vec Int) (Vec F64))
+(defn deepseek_param (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (i Int) -> F64Tensor
   (at (at m 0) i))
 
-(defn deepseek_dc (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_dc (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (deepseek_even_min2 (div (at m 2) 2)))
-(defn deepseek_dr (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_dr (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (deepseek_even_min2 (div (at m 2) 4)))
-(defn deepseek_stride (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_stride (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (+ 13 (* 3 (at m 5))))
-(defn deepseek_final_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_final_idx (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (+ 1 (* (at m 3) (deepseek_stride m))))
-(defn deepseek_lm_head_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_lm_head_idx (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (+ 1 (deepseek_final_idx m)))
-(defn deepseek_rope_cos_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_rope_cos_idx (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (+ 2 (deepseek_final_idx m)))
-(defn deepseek_rope_sin_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_rope_sin_idx (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (+ 3 (deepseek_final_idx m)))
-(defn deepseek_mtp_idx (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_mtp_idx (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (+ 4 (deepseek_final_idx m)))
-(defn deepseek_routed_ff (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> Int
+(defn deepseek_routed_ff (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> Int
   (deepseek_even_min2 (div (at m 7) 2)))
-(defn deepseek_attn_scale (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) -> F64
+(defn deepseek_attn_scale (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) -> F64
   (/ 1.0 (sqrt (toF64 (+ (deepseek_dc m) (deepseek_dr m))))))
 
-(defn deepseek_is_frozen (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (idx Int) -> Bool
+(defn deepseek_is_frozen (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (idx Int) -> Bool
   (if (or (= idx (deepseek_rope_cos_idx m)) (= idx (deepseek_rope_sin_idx m)))
       true
       (loop ((l 0))
@@ -207,7 +207,7 @@
                 true
                 (recur (+ l 1)))))))
 
-(defn deepseek_is_nodecay (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (idx Int) -> Bool
+(defn deepseek_is_nodecay (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (idx Int) -> Bool
   (or (deepseek_is_frozen m idx)
       (= (len (tensor_f64_shape (at (at m 0) idx))) 1)))
 
@@ -256,7 +256,7 @@
   scores)
 
 ; forward one SwiGLU expert for one token row xf[xoff..xoff+dim)
-(defn deepseek_swiglu_token (xf (Vec F64)) (xoff Int) (wg (Tuple (Vec Int) (Vec F64))) (wu (Tuple (Vec Int) (Vec F64))) (wd (Tuple (Vec Int) (Vec F64))) (dim Int) (ffdim Int)
+(defn deepseek_swiglu_token (xf (Vec F64)) (xoff Int) (wg F64Tensor) (wu F64Tensor) (wd F64Tensor) (dim Int) (ffdim Int)
   -> (Vec F64)
   (let ((wgf (at wg 1)) (wuf (at wu 1)) (wdf (at wd 1)) (hidden (Vec F64) (vec ffdim 0.0)))
     (for (f (range 0 ffdim))
@@ -275,7 +275,7 @@
 ; SwiGLU forward that stores (pg, pu, sigmoid(pg)) in act[actoff..actoff+3*ffdim)
 ; so backward never needs to recompute the forward projections.
 (defn deepseek_swiglu_token_cached (xf (Vec F64)) (xoff Int)
-                                    (wg (Tuple (Vec Int) (Vec F64))) (wu (Tuple (Vec Int) (Vec F64))) (wd (Tuple (Vec Int) (Vec F64)))
+                                    (wg F64Tensor) (wu F64Tensor) (wd F64Tensor)
                                     (dim Int) (ffdim Int) (act (Vec F64)) (actoff Int) -> (Vec F64)
   (let ((wgf (at wg 1)) (wuf (at wu 1)) (wdf (at wd 1)) (hidden (Vec F64) (vec ffdim 0.0)))
     (for (f (range 0 ffdim))
@@ -298,9 +298,9 @@
 ; MoE block for n2 [T,D] at layer index.
 ; Returns (scores[T,E], gates[T,K], sel[T*K], y_raw[T,D], sums[T], load[E], acts_flat).
 ; Selection uses sigmoid(logits) + routing_bias; gating uses pure sigmoid(logits)/S.
-(defn deepseek_moe_compute (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (layer Int) (n2 (Tuple (Vec Int) (Vec F64)))
-  -> (Tuple (Tuple (Vec Int) (Vec F64)) (Tuple (Vec Int) (Vec F64)) (Vec Int)
-            (Tuple (Vec Int) (Vec F64)) (Tuple (Vec Int) (Vec F64)) (Tuple (Vec Int) (Vec F64)) (Vec F64))
+(defn deepseek_moe_compute (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (layer Int) (n2 F64Tensor)
+  -> (Tuple F64Tensor F64Tensor (Vec Int)
+            F64Tensor F64Tensor F64Tensor (Vec F64))
   (let ((ps (at m 0)) (dim (at m 2)) (experts (at m 5)) (topk (at m 6))
         (ffdim (at m 7)) (ffexp (deepseek_routed_ff m))
         (stride (deepseek_stride m)) (base (+ 1 (* layer stride)))
@@ -356,8 +356,8 @@
 ; 0 n1, 1 q_C, 2 q_R(rope), 3 c_KV, 4 k_R(rope), 5 p[T*heads,T], 6 attn_o,
 ; 7 mid, 8 n2, 9 scores[T,E], 10 gates[T,K], 11 sums[T], 12 y_raw,
 ; 13 out, 14 x, 15 load[E], 16 acts_flat
-(defn deepseek_layer_forward (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (layer Int) (x (Tuple (Vec Int) (Vec F64)))
-  -> (Tuple (Vec (Tuple (Vec Int) (Vec F64))) (Vec Int))
+(defn deepseek_layer_forward (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (layer Int) (x F64Tensor)
+  -> (Tuple (Vec F64Tensor) (Vec Int))
   (let ((ps (at m 0)) (dim (at m 2)) (heads (at m 4))
         (dc (deepseek_dc m)) (dr (deepseek_dr m))
         (stride (deepseek_stride m)) (base (+ 1 (* layer stride)))
@@ -386,7 +386,7 @@
                   (let ((mid (tensor_f64_add x (tensor_f64_matmul attn_o (at ps (+ base 4))))))
                     (let ((n2 (transformer_rms_norm mid (at ps (+ base 6)) 1.0e-6)))
                       (let ((moe (deepseek_moe_compute m layer n2))
-                            (parts (Vec (Tuple (Vec Int) (Vec F64))) (vec)))
+                            (parts (Vec F64Tensor) (vec)))
                         (push! parts n1) (push! parts q_C) (push! parts q_R)
                         (push! parts c_KV) (push! parts k_R) (push! parts p)
                         (push! parts attn_o) (push! parts mid) (push! parts n2)
@@ -397,20 +397,20 @@
                           (push! parts (tensor_f64_new [(* tokens (+ (at m 6) 1) (* 3 (at m 7)))] (at moe 6)))
                           (tuple parts (at moe 2)))))))))))))))
 
-(defn deepseek_embed_ids (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) (pos_start Int) -> (Tuple (Vec Int) (Vec F64))
+(defn deepseek_embed_ids (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) (pos_start Int) -> F64Tensor
   (let ((tokens (len ids)))
     (when (or (<= tokens 0) (< pos_start 0) (> (+ pos_start tokens) (at m 8)))
       (panic "deepseek_embed_ids: token span out of range"))
     (transformer_embedding (at (at m 0) 0) ids)))
 
 ; Returns (logits, details) where details[0] = (vec x0, vec) and details[l+1] = layer l (parts, sel).
-(defn deepseek_forward_cache (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int))
-  -> (Tuple (Tuple (Vec Int) (Vec F64)) (Vec (Tuple (Vec (Tuple (Vec Int) (Vec F64))) (Vec Int))))
+(defn deepseek_forward_cache (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int))
+  -> (Tuple F64Tensor (Vec (Tuple (Vec F64Tensor) (Vec Int))))
   (let ((ps (at m 0)) (layers (at m 3))
         (final_idx (deepseek_final_idx m)) (lm_head_idx (deepseek_lm_head_idx m))
         (x0 (deepseek_embed_ids m ids 0))
-        (details (Vec (Tuple (Vec (Tuple (Vec Int) (Vec F64))) (Vec Int))) (vec)))
-    (let ((parts0 (Vec (Tuple (Vec Int) (Vec F64))) (vec))
+        (details (Vec (Tuple (Vec F64Tensor) (Vec Int))) (vec)))
+    (let ((parts0 (Vec F64Tensor) (vec))
           (empty_sel (Vec Int) (vec)))
       (push! parts0 x0)
       (push! details (tuple parts0 empty_sel)))
@@ -430,10 +430,10 @@
           (let ((logits (tensor_f64_matmul hfinal (tensor_f64_transpose (at ps lm_head_idx)))))
             (tuple logits res)))))))
 
-(defn deepseek_forward_logits (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) -> (Tuple (Vec Int) (Vec F64))
+(defn deepseek_forward_logits (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) -> F64Tensor
   (at (deepseek_forward_cache m ids) 0))
 
-(defn deepseek_loss (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int)) (target_ids (Vec Int)) -> F64
+(defn deepseek_loss (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int)) (target_ids (Vec Int)) -> F64
   (let ((tokens (len input_ids)))
     (when (not (= tokens (len target_ids))) (panic "deepseek_loss: input/target length mismatch"))
     (when (<= tokens 0) (panic "deepseek_loss: non-empty input required"))
@@ -448,7 +448,7 @@
               (set! (at acc) (+ (at acc) (at lf (+ (* ti nv) v))))))
           (/ (- (at acc)) (toF64 tokens)))))))
 
-(defn deepseek_predict_ids (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) -> (Vec Int)
+(defn deepseek_predict_ids (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) -> (Vec Int)
   (let ((logits (deepseek_forward_logits m ids)))
     (let ((sp (tensor_f64_shape logits)))
       (let ((tokens (at sp 0)) (vocab (at sp 1)) (out (Vec Int) (vec)))
@@ -459,18 +459,18 @@
 ; MLA KV cache incremental inference (in-place append, O(L*s*(d_c+d_r)))
 ; ---------------------------------------------------------------------
 
-(defn deepseek_kv_cache_new (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
-  -> (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int)
+(defn deepseek_kv_cache_new (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
+  -> (Tuple (Vec F64Tensor) Int)
   (let ((layers (at m 3)) (dc (deepseek_dc m)) (dr (deepseek_dr m)) (maxlen (at m 8))
-        (cache (Vec (Tuple (Vec Int) (Vec F64))) (vec)))
+        (cache (Vec F64Tensor) (vec)))
     (for (l (range 0 layers))
       (push! cache (tensor_f64_zeros [maxlen dc]))
       (push! cache (tensor_f64_zeros [maxlen dr])))
     (tuple cache 0)))
 
-(defn deepseek_kv_attention (q_C (Tuple (Vec Int) (Vec F64))) (q_R (Tuple (Vec Int) (Vec F64)))
-                              (c_KV (Tuple (Vec Int) (Vec F64))) (k_R (Tuple (Vec Int) (Vec F64)))
-                              (start Int) (s Int) (dc Int) (dr Int) (heads Int) (scale F64) -> (Tuple (Vec Int) (Vec F64))
+(defn deepseek_kv_attention (q_C F64Tensor) (q_R F64Tensor)
+                              (c_KV F64Tensor) (k_R F64Tensor)
+                              (start Int) (s Int) (dc Int) (dr Int) (heads Int) (scale F64) -> F64Tensor
   (let ((active (tensor_f64_slice c_KV [0 0] [(+ start s) dc]))
         (kr_act (tensor_f64_slice k_R [0 0] [(+ start s) dr]))
         (qc2 (tensor_f64_reshape q_C [(* s heads) dc]))
@@ -484,9 +484,9 @@
           (tensor_f64_reshape (tensor_f64_matmul p active) [s (* heads dc)]))))))
 
 ; Cache is mutated in place. Returns (logits, hfinal, (cache_vec, start+s)).
-(defn deepseek_forward_with_cache_detail (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int))
-                                         (cache (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int))
-  -> (Tuple (Tuple (Vec Int) (Vec F64)) (Tuple (Vec Int) (Vec F64)) (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int))
+(defn deepseek_forward_with_cache_detail (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int))
+                                         (cache (Tuple (Vec F64Tensor) Int))
+  -> (Tuple F64Tensor F64Tensor (Tuple (Vec F64Tensor) Int))
   (let ((ps (at m 0)) (layers (at m 3)) (heads (at m 4))
         (dc (deepseek_dc m)) (dr (deepseek_dr m))
         (stride (deepseek_stride m)) (final_idx (deepseek_final_idx m))
@@ -497,7 +497,7 @@
         (sinf (at (at ps (deepseek_rope_sin_idx m)) 1)))
     (when (or (<= s 0) (> (+ start s) (at m 8)))
       (panic "deepseek_forward_with_cache: token span exceeds KV cache capacity"))
-    (let ((cur (Ref (Tuple (Vec Int) (Vec F64))) (ref (deepseek_embed_ids m ids start))))
+    (let ((cur (Ref F64Tensor) (ref (deepseek_embed_ids m ids start))))
       (for (l (range 0 layers))
         (let ((base (+ 1 (* l stride)))
               (ck (* 2 l))
@@ -529,9 +529,9 @@
         (let ((logits (tensor_f64_matmul hfinal (tensor_f64_transpose (at ps lm_head_idx)))))
           (tuple logits hfinal (tuple cache_vec (+ start s))))))))
 
-(defn deepseek_forward_with_cache (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int))
-                                  (cache (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int))
-  -> (Tuple (Tuple (Vec Int) (Vec F64)) (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int))
+(defn deepseek_forward_with_cache (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int))
+                                  (cache (Tuple (Vec F64Tensor) Int))
+  -> (Tuple F64Tensor (Tuple (Vec F64Tensor) Int))
   (let ((res (deepseek_forward_with_cache_detail m ids cache)))
     (tuple (at res 0) (at res 2))))
 
@@ -546,14 +546,14 @@
             (for (i (range 0 tail)) (push! out (at ids (+ (- n tail) i))))
             out)))))
 
-(defn deepseek_generate (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (prompt_ids (Vec Int)) (max_new_tokens Int) (eos_id Int) -> (Vec Int)
+(defn deepseek_generate (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (prompt_ids (Vec Int)) (max_new_tokens Int) (eos_id Int) -> (Vec Int)
   (when (<= (len prompt_ids) 0) (panic "deepseek_generate: prompt must be non-empty"))
   (when (<= max_new_tokens 0) (panic "deepseek_generate: max_new_tokens must be positive"))
   (let ((seeded (deepseek_window_ids prompt_ids (at m 8) (min 16 (div (at m 8) 2))))
         (out (Vec Int) (vec)))
     (for (i (range 0 (len seeded))) (push! out (at seeded i)))
     (let ((init (deepseek_forward_with_cache m seeded (deepseek_kv_cache_new m)))
-          (state (Ref (Tuple (Tuple (Vec Int) (Vec F64)) (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int))) (ref (tuple (at init 0) (at init 1))))
+          (state (Ref (Tuple F64Tensor (Tuple (Vec F64Tensor) Int))) (ref (tuple (at init 0) (at init 1))))
           (running (Ref Bool) (ref true))
           (step (Ref Int) (ref 0)))
       (while (and (at running) (< (at step) max_new_tokens) (< (at (at (at state) 1) 1) (at m 8)))
@@ -575,9 +575,9 @@
 ; ---------------------------------------------------------------------
 ; parts: 0 x_concat[T-1,2D], 1 u[T-1,D], 2 n1m, 3 q, 4 k, 5 v,
 ;        6 p[T-1,T-1], 7 attn_o, 8 mid, 9 n2m, 10 h_mtp[T-1,D]
-(defn deepseek_mtp_forward (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int))
-                            (hfinal (Tuple (Vec Int) (Vec F64))) (input_ids (Vec Int))
-  -> (Tuple (Tuple (Vec Int) (Vec F64)) (Vec (Tuple (Vec Int) (Vec F64))))
+(defn deepseek_mtp_forward (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
+                            (hfinal F64Tensor) (input_ids (Vec Int))
+  -> (Tuple F64Tensor (Vec F64Tensor))
   (let ((ps (at m 0)) (dim (at m 2)) (mtpidx (deepseek_mtp_idx m))
         (lm_head_idx (deepseek_lm_head_idx m))
         (tokens (len input_ids)))
@@ -607,7 +607,7 @@
                     (let ((pg (tensor_f64_matmul n2m (at ps (+ mtpidx 7))))
                           (pu (tensor_f64_matmul n2m (at ps (+ mtpidx 8)))))
                       (let ((hidden (tensor_f64_mul (tensor_f64_mul pg (tensor_f64_sigmoid pg)) pu))
-                            (parts (Vec (Tuple (Vec Int) (Vec F64))) (vec)))
+                            (parts (Vec F64Tensor) (vec)))
                         (let ((h_mtp (tensor_f64_add mid (tensor_f64_matmul hidden (at ps (+ mtpidx 9))))))
                           (push! parts x_concat) (push! parts u) (push! parts n1m)
                           (push! parts q) (push! parts k) (push! parts v)
@@ -615,8 +615,8 @@
                           (push! parts n2m) (push! parts h_mtp)
                           (tuple h_mtp parts))))))))))))))
 
-(defn deepseek_mtp_logits (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int))
-  -> (Tuple (Vec Int) (Vec F64))
+(defn deepseek_mtp_logits (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int))
+  -> F64Tensor
   (let ((cache (deepseek_forward_cache m input_ids)))
     (let ((ps (at m 0)) (final_idx (deepseek_final_idx m))
           (lm_head_idx (deepseek_lm_head_idx m)) (layers (at m 3)))
@@ -625,21 +625,21 @@
           (let ((mtp (deepseek_mtp_forward m hfinal input_ids)))
             (tensor_f64_matmul (at mtp 0) (tensor_f64_transpose (at ps lm_head_idx)))))))))
 
-(defn deepseek_mtp_draft (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) -> Int
+(defn deepseek_mtp_draft (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) -> Int
   (let ((logits (deepseek_mtp_logits m ids)))
     (let ((sp (tensor_f64_shape logits)))
       (transformer_argmax_row logits (- (at sp 0) 1) (at sp 1)))))
 
 ; Greedy speculative decoding skeleton: MTP drafts token t+2, main model verifies.
 ; Output is identical to greedy decoding of the main model.
-(defn deepseek_generate_speculative (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (prompt_ids (Vec Int)) (max_new_tokens Int) (eos_id Int) -> (Vec Int)
+(defn deepseek_generate_speculative (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (prompt_ids (Vec Int)) (max_new_tokens Int) (eos_id Int) -> (Vec Int)
   (when (<= (len prompt_ids) 0) (panic "deepseek_generate_speculative: prompt must be non-empty"))
   (when (<= max_new_tokens 0) (panic "deepseek_generate_speculative: max_new_tokens must be positive"))
   (let ((seeded (deepseek_window_ids prompt_ids (at m 8) (min 16 (div (at m 8) 2))))
         (out (Vec Int) (vec)))
     (for (i (range 0 (len seeded))) (push! out (at seeded i)))
     (let ((init (deepseek_forward_with_cache m seeded (deepseek_kv_cache_new m)))
-          (state (Ref (Tuple (Tuple (Vec Int) (Vec F64)) (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int))) (ref (tuple (at init 0) (at init 1))))
+          (state (Ref (Tuple F64Tensor (Tuple (Vec F64Tensor) Int))) (ref (tuple (at init 0) (at init 1))))
           (running (Ref Bool) (ref true))
           (step (Ref Int) (ref 0)))
       (while (and (at running) (< (at step) max_new_tokens) (< (at (at (at state) 1) 1) (at m 8)))
@@ -672,7 +672,7 @@
                                   (set! (at step) (+ (at step) 2))))))))))))))
       out)))
 
-(defn deepseek_expert_load_histogram (m (Tuple (Vec (Tuple (Vec Int) (Vec F64))) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int))
+(defn deepseek_expert_load_histogram (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int))
   -> (Vec F64)
   (let ((details (at (deepseek_forward_cache m input_ids) 1))
         (experts (at m 5)) (layers (at m 3))
