@@ -5,7 +5,7 @@
 (use str [append])
 
 (defn deepseek_complete_text (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
-                              (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
+                              (tok NlpTokenizer)
                               (prompt Str) (max_new_tokens Int) -> Str
   (let ((ids (nlp_encode tok prompt)) (eos (nlp_eos_id tok)))
     (let ((out (deepseek_generate m ids max_new_tokens eos)))
@@ -14,7 +14,7 @@
           (nlp_decode tok (slice out (len ids) (len out)))))))
 
 (defn deepseek_fit_text (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
-                         (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
+                         (tok NlpTokenizer)
                          (text Str) (seq_len Int) (epochs Int) (lr F64)
   -> (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)
   (when (<= seq_len 0) (panic "deepseek_fit_text: seq_len must be positive"))
@@ -40,7 +40,7 @@
 ; AdamW variant: slides non-overlapping next-token windows and applies the V3
 ; optimizer (global grad clip, warmup/cosine, aux-loss-free router balancing) per window.
 (defn deepseek_fit_text_adam (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
-                              (tok (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int))
+                              (tok NlpTokenizer)
                               (text Str) (seq_len Int) (epochs Int) (lr F64)
   -> (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)
   (when (<= seq_len 0) (panic "deepseek_fit_text_adam: seq_len must be positive"))

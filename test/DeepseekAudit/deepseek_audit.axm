@@ -124,7 +124,7 @@
   (if (match (find_str ctx "<tool_result>") ((Some _x) true) (None false)) "The answer is 14."
       (deepseek_format_tool_call "calc" "2+3*4")))
 
-(defn audit_tiny_tok -> (Tuple (Vec Str) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) (Tuple (Vec Int) (Vec Int) (Vec Str) (Vec Int)) Int Int Int Int Int)
+(defn audit_tiny_tok -> NlpTokenizer
   (let ((tokens (Vec Str) (vec 16 "x"))
         (vmap (nlp_map_new 32)) (mmap (nlp_map_new 8)) (amap (nlp_map_new 16)))
     (set! (at tokens 0) "<eos>") (set! (at tokens 1) "<unk>") (set! (at tokens 2) "<pad>")
@@ -132,7 +132,7 @@
     (nlp_map_put vmap "<eos>" 0) (nlp_map_put vmap "<unk>" 1) (nlp_map_put vmap "<pad>" 2)
     (nlp_map_put vmap "h" 3) (nlp_map_put vmap "e" 4) (nlp_map_put vmap "l" 5) (nlp_map_put vmap "o" 6)
     (nlp_map_put amap "<eos>" 0) (nlp_map_put amap "<unk>" 1) (nlp_map_put amap "<pad>" 2)
-    (tuple tokens vmap mmap amap 16 0 1 0 1)))
+    (NlpTokenizer tokens vmap mmap amap 16 0 1 0 1)))
 
 [@test "deepseek: function-calling protocol, R1 compatibility, robust tools and agent loop"]
 (defn test_deepseek_agent -> Bool
