@@ -13,7 +13,7 @@
         (out (Vec F64Tensor) (vec)))
     (for (i (range 0 (len ps)))
       (let ((sh (tensor_f64_shape (at ps i)))
-            (df (at (at ps i) 1))
+            (df (.values (at ps i)))
             (nf (Vec F64) (vec)))
         (for (j (range 0 (len df)))
           (push! nf (if (and (= i idx) (= j coord)) (+ (at df j) delta) (at df j))))
@@ -24,7 +24,7 @@
                          (inp (Vec Int)) (tgt (Vec Int)) (idx Int) (coord Int) -> Bool
   (let ((eps 1.0e-5)
         (gr (deepseek_gradients m inp tgt true))
-        (ana (at (at (at (at gr 0) idx) 1) coord))
+        (ana (at (.values (at (at gr 0) idx)) coord))
         (lp (deepseek_objective (audit_ds_set_coord m idx coord eps) inp tgt true))
         (lm (deepseek_objective (audit_ds_set_coord m idx coord (- eps)) inp tgt true))
         (num (/ (- lp lm) (* 2.0 eps)))
