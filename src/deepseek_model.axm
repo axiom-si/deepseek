@@ -67,13 +67,13 @@
 (defn deepseek_model_init (vocab Int) (d_model Int) (n_layers Int) (heads Int) (n_experts Int) (top_k Int) (d_ff Int) (max_seq Int) (seed Int)
   -> (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)
   (when (or (<= vocab 0) (<= d_model 0) (<= n_layers 0) (<= heads 0) (<= n_experts 0) (<= top_k 0) (<= d_ff 0) (<= max_seq 1))
-    (panic "deepseek_model_init: all dimensions must be positive (max_seq > 1)"))
+    (trap E2013 "deepseek_model_init: all dimensions must be positive (max_seq > 1)"))
   (when (not (= (mod d_model heads) 0))
-    (panic "deepseek_model_init: d_model must be divisible by heads"))
+    (trap E2017 "deepseek_model_init: d_model must be divisible by heads"))
   (when (or (not (= (mod d_model 4) 0)) (not (= (mod (div d_model heads) 2) 0)))
-    (panic "deepseek_model_init: d_model must be divisible by 4 and d_model/heads must be even for decoupled RoPE"))
+    (trap E2017 "deepseek_model_init: d_model must be divisible by 4 and d_model/heads must be even for decoupled RoPE"))
   (when (> top_k n_experts)
-    (panic "deepseek_model_init: top_k cannot exceed n_experts"))
+    (trap E2017 "deepseek_model_init: top_k cannot exceed n_experts"))
   (let ((dc (deepseek_even_min2 (div d_model 2)))
         (dr (deepseek_even_min2 (div d_model 4)))
         (ff_shared (if (< d_ff 2) 2 d_ff))
@@ -400,7 +400,7 @@
 (defn deepseek_embed_ids (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (ids (Vec Int)) (pos_start Int) -> F64Tensor
   (let ((tokens (len ids)))
     (when (or (<= tokens 0) (< pos_start 0) (> (+ pos_start tokens) (at m 8)))
-      (panic "deepseek_embed_ids: token span out of range"))
+      (trap E2017 "deepseek_embed_ids: token span out of range"))
     (transformer_embedding (at (at m 0) 0) ids)))
 
 ; Returns (logits, details) where details[0] = (vec x0, vec) and details[l+1] = layer l (parts, sel).
@@ -435,8 +435,8 @@
 
 (defn deepseek_loss (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (input_ids (Vec Int)) (target_ids (Vec Int)) -> F64
   (let ((tokens (len input_ids)))
-    (when (not (= tokens (len target_ids))) (panic "deepseek_loss: input/target length mismatch"))
-    (when (<= tokens 0) (panic "deepseek_loss: non-empty input required"))
+    (when (not (= tokens (len target_ids))) (trap E2017 "deepseek_loss: input/target length mismatch"))
+    (when (<= tokens 0) (trap E2017 "deepseek_loss: non-empty input required"))
     (let ((logits (deepseek_forward_logits m input_ids)))
       (let ((probs (tensor_f64_softmax logits))
             (nv (at (tensor_f64_shape logits) 1)))
@@ -444,7 +444,7 @@
               (acc (Ref F64) (ref 0.0)))
           (for (ti (range 0 tokens))
             (let ((v (at target_ids ti)))
-              (when (or (< v 0) (>= v nv)) (panic "deepseek_loss: target id out of range"))
+              (when (or (< v 0) (>= v nv)) (trap E2017 "deepseek_loss: target id out of range"))
               (set! (at acc) (+ (at acc) (at lf (+ (* ti nv) v))))))
           (/ (- (at acc)) (toF64 tokens)))))))
 
@@ -496,7 +496,7 @@
         (cosf (.values (at ps (deepseek_rope_cos_idx m))))
         (sinf (.values (at ps (deepseek_rope_sin_idx m)))))
     (when (or (<= s 0) (> (+ start s) (at m 8)))
-      (panic "deepseek_forward_with_cache: token span exceeds KV cache capacity"))
+      (trap E2017 "deepseek_forward_with_cache: token span exceeds KV cache capacity"))
     (let ((cur (Ref F64Tensor) (ref (deepseek_embed_ids m ids start))))
       (for (l (range 0 layers))
         (let ((base (+ 1 (* l stride)))
@@ -547,8 +547,8 @@
             out)))))
 
 (defn deepseek_generate (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (prompt_ids (Vec Int)) (max_new_tokens Int) (eos_id Int) -> (Vec Int)
-  (when (<= (len prompt_ids) 0) (panic "deepseek_generate: prompt must be non-empty"))
-  (when (<= max_new_tokens 0) (panic "deepseek_generate: max_new_tokens must be positive"))
+  (when (<= (len prompt_ids) 0) (trap E2017 "deepseek_generate: prompt must be non-empty"))
+  (when (<= max_new_tokens 0) (trap E2017 "deepseek_generate: max_new_tokens must be positive"))
   (let ((seeded (deepseek_window_ids prompt_ids (at m 8) (min 16 (div (at m 8) 2))))
         (out (Vec Int) (vec)))
     (for (i (range 0 (len seeded))) (push! out (at seeded i)))
@@ -581,8 +581,8 @@
   (let ((ps (at m 0)) (dim (at m 2)) (mtpidx (deepseek_mtp_idx m))
         (lm_head_idx (deepseek_lm_head_idx m))
         (tokens (len input_ids)))
-    (when (< tokens 3) (panic "deepseek_mtp_forward: at least 3 tokens required"))
-    (when (> tokens (at m 8)) (panic "deepseek_mtp_forward: token span exceeds max_seq"))
+    (when (< tokens 3) (trap E2017 "deepseek_mtp_forward: at least 3 tokens required"))
+    (when (> tokens (at m 8)) (trap E2017 "deepseek_mtp_forward: token span exceeds max_seq"))
     (let ((hrows (- tokens 1))
           (embf (.values (at ps 0)))
           (hf (.values hfinal))
@@ -633,8 +633,8 @@
 ; Greedy speculative decoding skeleton: MTP drafts token t+2, main model verifies.
 ; Output is identical to greedy decoding of the main model.
 (defn deepseek_generate_speculative (m (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int)) (prompt_ids (Vec Int)) (max_new_tokens Int) (eos_id Int) -> (Vec Int)
-  (when (<= (len prompt_ids) 0) (panic "deepseek_generate_speculative: prompt must be non-empty"))
-  (when (<= max_new_tokens 0) (panic "deepseek_generate_speculative: max_new_tokens must be positive"))
+  (when (<= (len prompt_ids) 0) (trap E2017 "deepseek_generate_speculative: prompt must be non-empty"))
+  (when (<= max_new_tokens 0) (trap E2017 "deepseek_generate_speculative: max_new_tokens must be positive"))
   (let ((seeded (deepseek_window_ids prompt_ids (at m 8) (min 16 (div (at m 8) 2))))
         (out (Vec Int) (vec)))
     (for (i (range 0 (len seeded))) (push! out (at seeded i)))

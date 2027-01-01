@@ -507,7 +507,7 @@
 
 ; Generic agent loop with bounded context and total tool-call parsing.
 (defn deepseek_agent_loop (prompt Str) (handler (-> Str Str Str)) (generator (-> Str Str)) (max_steps Int) -> Str
-  (when (<= max_steps 0) (panic "deepseek_agent_loop: max_steps must be positive"))
+  (when (<= max_steps 0) (trap E2017 "deepseek_agent_loop: max_steps must be positive"))
   (loop ((step 0) (context (deepseek_tail_chars prompt 4096)) (last ""))
     (if (>= step max_steps)
         last
@@ -525,7 +525,7 @@
 (defn deepseek_agent_run (model (Tuple (Vec F64Tensor) Int Int Int Int Int Int Int Int))
                           (tok NlpTokenizer)
                           (prompt Str) (handler (-> Str Str Str)) (max_steps Int) (max_new_tokens Int) -> Str
-  (when (<= max_steps 0) (panic "deepseek_agent_run: max_steps must be positive"))
+  (when (<= max_steps 0) (trap E2017 "deepseek_agent_run: max_steps must be positive"))
   (let ((eos (nlp_eos_id tok))
         (limit (deepseek_max_seq model)))
     (loop ((step 0) (context prompt) (last ""))
